@@ -1,0 +1,124 @@
+# Shared CI for every ttysee Go product (wgsee, ngxsee, the next *see).
+# A product calls it from its own .github/workflows/ci.yml:
+#
+#   jobs:
+#     ci:
+#       uses: ttysee/.github/.github/workflows/ci-go.yml@main
+#
+# Change this file once and every product gets the change on its next run.
+# The one check to require in a ruleset is "ci / ci-ok" (caller job "ci",
+# this file's job "ci-ok").
+name: ci-go
+
+on:
+  workflow_call:
+    inputs:
+      name:
+        description: Binary and package name. Empty means the repository name.
+        type: string
+        default: ""
+      platforms:
+        description: GOOS/GOARCH pairs that must build, separated by spaces.
+        type: string
+        default: "linux/amd64 linux/arm64"
+      extra-test:
+        description: Extra shell commands after the unit tests (sudo works), e.g. an integration test.
+        type: string
+        default: ""
+      package:
+        description: Check the goreleaser config and the .deb. Set false for repos that do not release.
+        type: boolean
+        default: true
+      deb-check:
+        description: Extra shell commands to check the .deb; its path is in $DEB.
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  NAME: ${{ inputs.name || github.event.repository.name }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: gofmt
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+      - run: go vet ./...
+      - run: go test -race -cover ./...
+      - name: extra test
+        if: inputs.extra-test != ''
+        env:
+          EXTRA_TEST: ${{ inputs.extra-test }}
+        run: bash -euo pipefail -c "$EXTRA_TEST"
+      - name: builds for every release target
+        env:
+          PLATFORMS: ${{ inputs.platforms }}
+        run: |
+          for t in $PLATFORMS; do
+            echo "build $t"
+            GOOS=${t%/*} GOARCH=${t#*/} CGO_ENABLED=0 go build -o /dev/null .
+          done
+
+  vulncheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable # govulncheck itself needs a recent Go
+      - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
+  # goreleaser cannot be run by hand on every change, so check here that the
+  # release config still builds, and that the .deb has what we promise.
+  package:
+    if: inputs.package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: anchore/sbom-action/download-syft@v0
+      - uses: goreleaser/goreleaser-action@v7
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          args: release --snapshot --clean --skip=publish,sign
+      - name: check the .deb and the archive
+        env:
+          DEB_CHECK: ${{ inputs.deb-check }}
+        run: |
+          DEB=$(ls dist/"${NAME}"_*_amd64.deb)
+          export DEB
+          dpkg-deb --info "$DEB"
+          dpkg-deb -c "$DEB" | grep -q " ./usr/bin/${NAME}\$"
+          if [ -f "man/${NAME}.1" ]; then
+            dpkg-deb -c "$DEB" | grep -q " ./usr/share/man/man1/${NAME}.1.gz\$"
+          fi
+          ls "dist/${NAME}_linux_amd64.tar.gz"
+          ls "dist/${NAME}_linux_amd64.tar.gz.sbom.json"
+          if [ -n "$DEB_CHECK" ]; then bash -euo pipefail -c "$DEB_CHECK"; fi
+
+  # One stable name to require in rulesets, whatever jobs are added above.
+  ci-ok:
+    if: always()
+    needs: [test, vulncheck, package]
+    runs-on: ubuntu-latest
+    steps:
+      - name: all jobs passed (or were skipped on purpose)
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          for r in $RESULTS; do
+            case "$r" in success|skipped) ;; *) exit 1 ;; esac
+          done

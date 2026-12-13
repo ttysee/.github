@@ -1,0 +1,41 @@
+# Shared release for every ttysee Go product: tag v* -> tests -> goreleaser
+# (tar.gz, .deb, SBOM, checksums.txt) -> checksums.txt signed with cosign,
+# keyless: the signature comes from this workflow's GitHub OIDC identity, no
+# key or personal token is stored anywhere. Only GITHUB_TOKEN is used.
+#
+# A product calls it from .github/workflows/release.yml, and must grant
+# "contents: write" and "id-token: write" there (a called workflow can never
+# get more rights than its caller gives it).
+#
+# The signing certificate names THIS file as the identity:
+#   https://github.com/ttysee/.github/.github/workflows/release-go.yml@refs/heads/main
+# and the product repo and tag in its GitHub extensions, which
+# cosign checks with --certificate-github-workflow-repository / -ref.
+name: release-go
+
+on:
+  workflow_call:
+
+jobs:
+  goreleaser:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the GitHub Release and upload files
+      id-token: write # keyless cosign signature
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go test ./...
+      - uses: sigstore/cosign-installer@v3
+      - uses: anchore/sbom-action/download-syft@v0 # for the SBOMs (sboms: in .goreleaser.yaml)
+      - uses: goreleaser/goreleaser-action@v7
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

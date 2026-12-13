@@ -1,0 +1,7 @@
+{
+  "name": "ttysee Go release",
+  "description": "Tag v* -> goreleaser -> signed checksums (cosign keyless) and SBOM, from ttysee/.github.",
+  "iconName": "octicon package",
+  "categories": ["Go"],
+  "filePatterns": [".goreleaser.ya?ml$"]
+}
