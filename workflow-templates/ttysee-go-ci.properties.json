@@ -1,0 +1,7 @@
+{
+  "name": "ttysee Go CI",
+  "description": "gofmt, vet, tests, Linux builds, govulncheck and a goreleaser dry run, from ttysee/.github.",
+  "iconName": "octicon check-circle",
+  "categories": ["Go"],
+  "filePatterns": ["go.mod$"]
+}

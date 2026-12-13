@@ -1,0 +1,13 @@
+name: ci
+
+on:
+  push:
+    branches: [$default-branch]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: ttysee/.github/.github/workflows/ci-go.yml@main
